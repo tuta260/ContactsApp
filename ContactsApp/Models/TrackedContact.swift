@@ -53,7 +53,7 @@ final class TrackedContact {
 
     /// When this person is next due for a check-in, if they're tracked.
     var nextDueDate: Date? {
-        guard status == .tracked, let bucket else { return nil }
+        guard status == .tracked, let bucket, bucket.sendsReminders else { return nil }
         let calendar = Calendar.current
         let due: Date
         if let last = lastContactedAt {

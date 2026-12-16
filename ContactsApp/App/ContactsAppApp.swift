@@ -15,13 +15,14 @@ struct ContactsAppApp: App {
         }
         .modelContainer(container)
         .defaultSize(width: 900, height: 680)
+        // Show the window on every launch, even if it was closed at last quit.
+        .defaultLaunchBehavior(.presented)
 
         MenuBarExtra {
             MenuBarPanel()
                 .modelContainer(container)
         } label: {
             MenuBarLabel()
-                .modelContainer(container)
         }
         .menuBarExtraStyle(.window)
     }

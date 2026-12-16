@@ -20,7 +20,6 @@ struct TriageView: View {
     /// Most recent decisions, newest last, for undo.
     @State private var history: [TrackedContact] = []
     @State private var voice = VoiceSorter()
-    @State private var showingNewBucket = false
 
     var body: some View {
         VStack(spacing: 20) {
@@ -62,17 +61,6 @@ struct TriageView: View {
             voice.contextualStrings = buckets.flatMap { [$0.name] + $0.keywords }
         }
         .onDisappear { voice.stop() }
-        .sheet(isPresented: $showingNewBucket) {
-            NewBucketSheet(contactName: queue.first.map(firstName)) { bucket, addContact in
-                if addContact, let contact = queue.first {
-                    record(contact) { $0.assign(to: bucket) }
-                }
-            }
-        }
-    }
-
-    private func firstName(_ contact: TrackedContact) -> String {
-        contact.givenName.isEmpty ? contact.displayName : contact.givenName
     }
 
     // MARK: - Pieces
@@ -124,8 +112,8 @@ struct TriageView: View {
                         Text(bucket.emoji)
                         Text(bucket.name).lineLimit(1)
                         Spacer(minLength: 4)
-                        if index < 9 {
-                            Text("\(index + 1)")
+                        if let key = NumberShortcut.key(for: index) {
+                            Text(String(key))
                                 .font(.caption.monospaced())
                                 .foregroundStyle(.secondary)
                         }
@@ -136,25 +124,6 @@ struct TriageView: View {
                 .buttonStyle(.bordered)
                 .modifier(NumberShortcut(index: index))
             }
-
-            Button {
-                voice.stop()
-                showingNewBucket = true
-            } label: {
-                HStack {
-                    Image(systemName: "plus")
-                    Text("New bucket")
-                    Spacer(minLength: 4)
-                    Text("N")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 6)
-            }
-            .buttonStyle(.bordered)
-            .tint(.secondary)
-            .keyboardShortcut("n", modifiers: [])
         }
     }
 
@@ -178,7 +147,7 @@ struct TriageView: View {
                 }
                 .keyboardShortcut("s", modifiers: [])
             }
-            Text("1–\(min(buckets.count, 9)) pick · N new bucket · S skip · ⌘Z undo · M mic")
+            Text("\(buckets.count >= 10 ? "1–9, 0" : "1–\(buckets.count)") pick · S skip · ⌘Z undo · M mic")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -222,13 +191,21 @@ struct TriageView: View {
     }
 }
 
-/// Binds bucket N to the number key N (first nine buckets only).
+/// Binds buckets 1–9 to the number keys 1–9 and the tenth bucket to 0.
 private struct NumberShortcut: ViewModifier {
     let index: Int
 
+    static func key(for index: Int) -> Character? {
+        switch index {
+        case 0..<9: Character(String(index + 1))
+        case 9: "0"
+        default: nil
+        }
+    }
+
     func body(content: Content) -> some View {
-        if index < 9 {
-            content.keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
+        if let key = Self.key(for: index) {
+            content.keyboardShortcut(KeyEquivalent(key), modifiers: [])
         } else {
             content
         }

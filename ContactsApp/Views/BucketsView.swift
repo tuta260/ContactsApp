@@ -77,7 +77,7 @@ private struct BucketRow: View {
             Text(bucket.emoji).font(.title2)
             VStack(alignment: .leading) {
                 Text(bucket.name).font(.headline)
-                Text("Every \(bucket.cadenceDays) days · \(bucket.trackedCount) people")
+                Text("\(bucket.cadenceDescription) · \(bucket.trackedCount) people")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -103,7 +103,9 @@ private struct BucketEditor: View {
                 TextField("Name", text: $bucket.name)
             }
             Section("Check in") {
+                Toggle("Remind me", isOn: $bucket.sendsReminders)
                 Stepper("Every \(bucket.cadenceDays) days", value: $bucket.cadenceDays, in: 1...365)
+                    .disabled(!bucket.sendsReminders)
             }
             Section {
                 TextEditor(text: $bucket.messageTemplate)
@@ -163,7 +165,7 @@ private struct BucketEditor: View {
     }
 
     private var editSignature: String {
-        [bucket.name, bucket.emoji, String(bucket.cadenceDays), bucket.messageTemplate, keywordText]
+        [bucket.name, bucket.emoji, String(bucket.cadenceDays), String(bucket.sendsReminders), bucket.messageTemplate, keywordText]
             .joined(separator: "\u{1F}")
     }
 }

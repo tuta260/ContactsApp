@@ -56,4 +56,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         CheckInEngine.shared.start()
     }
+
+    /// Clicking the Dock icon brings the window back after it was closed.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { AppRouter.shared.showMainWindow() }
+        return true
+    }
 }

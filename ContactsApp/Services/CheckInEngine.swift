@@ -25,6 +25,8 @@ final class CheckInEngine {
     var syncError: String?
     private(set) var messagesAccess: MessagesAccess = .unknown
     private(set) var lastMessageScan: Date?
+    /// How many people are due right now, for the menu bar icon.
+    private(set) var dueNowCount = 0
 
     @ObservationIgnored private var started = false
     @ObservationIgnored private var syncTask: Task<Void, Never>?
@@ -166,6 +168,7 @@ final class CheckInEngine {
             )
         }
         let dueKeys = Set(tracked.filter(\.isDue).map(\.matchKey))
+        if dueNowCount != dueKeys.count { dueNowCount = dueKeys.count }
         let plan = ReminderScheduler.plan(items, minutesAfterMidnight: minutes)
         await ReminderScheduler.apply(plan, enabled: enabled, stillDue: dueKeys)
     }

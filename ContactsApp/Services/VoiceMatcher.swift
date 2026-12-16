@@ -25,6 +25,10 @@ nonisolated enum VoiceMatcher {
             if index < numberWords.count {
                 words.insert(numberWords[index])
                 words.insert(String(index + 1))
+            } else if index == 9 {
+                words.insert("ten")
+                words.insert("zero")
+                words.insert("10")
             }
             phrases += words.filter { !$0.isEmpty }.map { Phrase(words: $0, command: .bucket(index)) }
         }

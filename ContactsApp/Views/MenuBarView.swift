@@ -4,18 +4,16 @@ import SwiftData
 import SwiftUI
 
 /// The menu bar icon: shows how many people are due right now.
+/// Kept deliberately simple: a TimelineView or @Query here sends the
+/// status item into an endless redraw loop at launch.
 struct MenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
-    @Query(filter: #Predicate<TrackedContact> { $0.statusRaw == "tracked" })
-    private var tracked: [TrackedContact]
 
     var body: some View {
-        TimelineView(.everyMinute) { _ in
-            let due = tracked.filter(\.isDue).count
-            HStack(spacing: 3) {
-                Image(systemName: due > 0 ? "person.2.wave.2.fill" : "person.2.wave.2")
-                if due > 0 { Text("\(due)") }
-            }
+        let due = CheckInEngine.shared.dueNowCount
+        HStack(spacing: 3) {
+            Image(systemName: "person.2.wave.2")
+            if due > 0 { Text("\(due)") }
         }
         .onAppear {
             // The menu bar icon is always alive, so it lends its openWindow

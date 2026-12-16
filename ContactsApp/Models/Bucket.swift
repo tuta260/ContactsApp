@@ -15,6 +15,8 @@ final class Bucket {
     var sortOrder: Int = 0
     /// Spoken words that select this bucket during voice sorting.
     var keywords: [String] = []
+    /// Off for people you want to keep track of but never be nudged about.
+    var sendsReminders: Bool = true
 
     @Relationship(deleteRule: .nullify, inverse: \TrackedContact.bucket)
     var contacts: [TrackedContact]? = []
@@ -25,7 +27,8 @@ final class Bucket {
         cadenceDays: Int,
         messageTemplate: String,
         sortOrder: Int,
-        keywords: [String]
+        keywords: [String],
+        sendsReminders: Bool = true
     ) {
         self.name = name
         self.emoji = emoji
@@ -33,6 +36,11 @@ final class Bucket {
         self.messageTemplate = messageTemplate
         self.sortOrder = sortOrder
         self.keywords = keywords
+        self.sendsReminders = sendsReminders
+    }
+
+    var cadenceDescription: String {
+        sendsReminders ? "Every \(cadenceDays) days" : "No reminders"
     }
 
     var trackedCount: Int {
