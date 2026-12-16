@@ -1,21 +1,50 @@
 import Foundation
 import UserNotifications
 
-/// One day's reminder: when it fires and who'll be due by then.
-nonisolated struct DailyReminder: Sendable {
-    let fireDate: Date
-    let names: [String]
+/// Everything a reminder needs to know about one person.
+nonisolated struct ReminderItem: Sendable {
+    let matchKey: String
+    let name: String
+    let bucketLabel: String
+    let due: Date
+    let lastContactedAt: Date?
 }
 
-/// Schedules one notification per day for the next 30 days, each listing
-/// who's due by then. The system delivers them even when the app is closed.
-/// iOS keeps at most 64 pending notifications per app, so a daily summary
-/// scales where one reminder per person would not. The schedule is rebuilt
-/// whenever due dates change or the app opens, so as long as you open the
-/// app at least once a month the reminders never run out.
+nonisolated struct PlannedReminder: Sendable {
+    let item: ReminderItem
+    let fireDate: Date
+}
+
+/// One notification per person, at your reminder time on the day they're
+/// due, with buttons to message them, push it back a day, or mark it done.
+/// Anyone still overdue gets a fresh reminder at the next day's reminder time.
+/// The system delivers these while the app is closed. macOS and iOS keep at
+/// most 64 pending notifications per app, so only the soonest 60 are queued;
+/// the schedule is rebuilt whenever anything changes, so the rest follow.
 nonisolated enum ReminderScheduler {
-    private static let idPrefix = "checkin.daily."
+    static let category = "CHECKIN"
+    static let maxPending = 60
     static let daysAhead = 30
+    private static let idPrefix = "checkin.person."
+
+    enum Action {
+        static let message = "MESSAGE"
+        static let snooze = "SNOOZE_ONE_DAY"
+        static let done = "ALREADY_REACHED_OUT"
+    }
+
+    static func registerActions() {
+        let message = UNNotificationAction(identifier: Action.message, title: "Message", options: [.foreground])
+        let snooze = UNNotificationAction(identifier: Action.snooze, title: "Push back a day", options: [])
+        let done = UNNotificationAction(identifier: Action.done, title: "Already reached out", options: [])
+        let category = UNNotificationCategory(
+            identifier: category,
+            actions: [message, snooze, done],
+            intentIdentifiers: [],
+            options: []
+        )
+        UNUserNotificationCenter.current().setNotificationCategories([category])
+    }
 
     static func authorizationStatus() async -> UNAuthorizationStatus {
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
@@ -25,61 +54,91 @@ nonisolated enum ReminderScheduler {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
     }
 
-    /// Works out each day's reminder from `(due date, name)` pairs.
-    static func plan(
-        dues: [(date: Date, name: String)],
-        minutesAfterMidnight: Int,
-        now: Date = .now
-    ) -> [DailyReminder] {
+    /// The next reminder time strictly after `date`.
+    static func nextSlot(after date: Date, minutesAfterMidnight: Int) -> Date {
         let calendar = Calendar.current
-        let today = calendar.startOfDay(for: now)
-        let sorted = dues.sorted { $0.date < $1.date }
-        var reminders: [DailyReminder] = []
-        for offset in 0..<daysAhead {
-            guard let day = calendar.date(byAdding: .day, value: offset, to: today),
-                  let fire = calendar.date(byAdding: .minute, value: minutesAfterMidnight, to: day),
-                  fire > now
-            else { continue }
-            let names = sorted.filter { $0.date <= fire }.map(\.name)
-            if !names.isEmpty { reminders.append(DailyReminder(fireDate: fire, names: names)) }
-        }
-        return reminders
+        let today = calendar.startOfDay(for: date)
+        let slot = calendar.date(byAdding: .minute, value: minutesAfterMidnight, to: today) ?? date
+        if slot > date { return slot }
+        return calendar.date(byAdding: .day, value: 1, to: slot) ?? slot
     }
 
-    /// Replaces our pending notifications and updates the app badge.
-    static func apply(_ reminders: [DailyReminder], enabled: Bool, dueNow: Int) async {
+    /// Reminder time on the due day, or the next upcoming reminder time if
+    /// that has already passed (so overdue people come up again tomorrow).
+    static func fireDate(forDue due: Date, minutesAfterMidnight: Int, now: Date = .now) -> Date {
+        let calendar = Calendar.current
+        let dueDay = calendar.startOfDay(for: due)
+        let onDueDay = calendar.date(byAdding: .minute, value: minutesAfterMidnight, to: dueDay) ?? due
+        return onDueDay > now ? onDueDay : nextSlot(after: now, minutesAfterMidnight: minutesAfterMidnight)
+    }
+
+    static func plan(_ items: [ReminderItem], minutesAfterMidnight: Int, now: Date = .now) -> [PlannedReminder] {
+        let horizon = Calendar.current.date(byAdding: .day, value: daysAhead, to: now) ?? now
+        return items
+            .map { PlannedReminder(item: $0, fireDate: fireDate(forDue: $0.due, minutesAfterMidnight: minutesAfterMidnight, now: now)) }
+            .filter { $0.fireDate <= horizon }
+            .sorted { $0.fireDate < $1.fireDate }
+            .prefix(maxPending)
+            .map { $0 }
+    }
+
+    /// Replaces our pending reminders, clears delivered ones for people who
+    /// are no longer due, and sets the Dock badge to how many are due now.
+    static func apply(_ plan: [PlannedReminder], enabled: Bool, stillDue: Set<String>) async {
         let center = UNUserNotificationCenter.current()
-        let pending = await center.pendingNotificationRequests()
-        let ours = pending.map(\.identifier).filter { $0.hasPrefix(idPrefix) }
-        center.removePendingNotificationRequests(withIdentifiers: ours)
+
+        let pending = await center.pendingNotificationRequests().map(\.identifier)
+        center.removePendingNotificationRequests(withIdentifiers: pending.filter { $0.hasPrefix(idPrefix) })
+
+        let delivered = await center.deliveredNotifications()
+        let stale = delivered.compactMap { notification -> String? in
+            let id = notification.request.identifier
+            guard id.hasPrefix(idPrefix) else { return nil }
+            let key = notification.request.content.userInfo["matchKey"] as? String
+            return (enabled && key.map(stillDue.contains) == true) ? nil : id
+        }
+        center.removeDeliveredNotifications(withIdentifiers: stale)
 
         let status = await center.notificationSettings().authorizationStatus
         guard status == .authorized || status == .provisional else { return }
-        try? await center.setBadgeCount(enabled ? dueNow : 0)
+        try? await center.setBadgeCount(enabled ? stillDue.count : 0)
         guard enabled else { return }
 
         let calendar = Calendar.current
-        for reminder in reminders {
+        for reminder in plan {
+            let item = reminder.item
             let content = UNMutableNotificationContent()
-            content.title = "Time to check in"
-            content.body = body(for: reminder.names)
+            content.title = "Check in with \(item.name)"
+            content.body = body(for: item, at: reminder.fireDate)
             content.sound = .default
-            content.badge = NSNumber(value: reminder.names.count)
+            content.categoryIdentifier = category
+            content.threadIdentifier = "checkin"
+            content.userInfo = ["matchKey": item.matchKey]
 
             let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: reminder.fireDate)
             let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
-            let id = idPrefix + String(Int(reminder.fireDate.timeIntervalSince1970))
+            // Includes the day so a reminder already delivered today isn't
+            // replaced when tomorrow's is queued.
+            let day = calendar.dateComponents([.year, .month, .day], from: reminder.fireDate)
+            let id = "\(idPrefix)\(item.matchKey).\(day.year ?? 0)-\(day.month ?? 0)-\(day.day ?? 0)"
             try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
         }
     }
 
-    static func body(for names: [String]) -> String {
-        switch names.count {
-        case 0: return ""
-        case 1: return "Reach out to \(names[0])."
-        case 2: return "Reach out to \(names[0]) and \(names[1])."
-        case 3: return "\(names[0]), \(names[1]) and \(names[2]) are due for a check-in."
-        default: return "\(names[0]), \(names[1]) and \(names.count - 2) others are due for a check-in."
+    static func body(for item: ReminderItem, at fireDate: Date) -> String {
+        guard let last = item.lastContactedAt else {
+            return "Time for a first check-in · \(item.bucketLabel)"
         }
+        return "It's been \(elapsed(from: last, to: fireDate)) since you last reached out · \(item.bucketLabel)"
+    }
+
+    /// "3 days", "2 weeks", "4 months".
+    static func elapsed(from start: Date, to end: Date) -> String {
+        let calendar = Calendar.current
+        let days = max(1, calendar.dateComponents([.day], from: calendar.startOfDay(for: start), to: calendar.startOfDay(for: end)).day ?? 1)
+        func unit(_ count: Int, _ name: String) -> String { "\(count) \(name)\(count == 1 ? "" : "s")" }
+        if days < 14 { return unit(days, "day") }
+        if days < 60 { return unit(days / 7, "week") }
+        return unit(days / 30, "month")
     }
 }

@@ -40,6 +40,10 @@ enum SystemLinks {
         #endif
     }
 
+    static var fullDiskAccessSettings: URL? {
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+    }
+
     static func copyToClipboard(_ text: String) {
         #if os(macOS)
         NSPasteboard.general.clearContents()

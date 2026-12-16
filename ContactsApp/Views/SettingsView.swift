@@ -1,11 +1,10 @@
+import AppKit
+import ServiceManagement
 import SwiftData
 import SwiftUI
 import UserNotifications
 
 struct SettingsView: View {
-    let isSyncing: Bool
-    let onRescan: () -> Void
-
     @Environment(\.openURL) private var openURL
     @AppStorage("remindersEnabled") private var remindersEnabled = true
     @AppStorage("reminderMinutes") private var reminderMinutes = 600
@@ -14,43 +13,92 @@ struct SettingsView: View {
 
     @Query private var allContacts: [TrackedContact]
 
+    private var engine: CheckInEngine { .shared }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Toggle("Daily reminder", isOn: $remindersEnabled)
-                    DatePicker("Time", selection: reminderTime, displayedComponents: .hourAndMinute)
-                        .disabled(!remindersEnabled)
-                    if remindersEnabled {
-                        notificationPermissionRow
-                    }
-                } header: {
-                    Text("Reminders")
-                } footer: {
-                    Text("One notification a day listing who's due. The app icon shows how many people are due now.")
-                }
-
-                #if os(macOS)
+                remindersSection
+                messagesSection
                 LoginItemSection()
-                #endif
-
-                Section {
-                    Button(isSyncing ? "Scanning…" : "Re-scan contacts", systemImage: "arrow.clockwise", action: onRescan)
-                        .disabled(isSyncing)
-                    LabeledContent("Tracked", value: "\(count(.tracked))")
-                    LabeledContent("Not tracked", value: "\(count(.skipped))")
-                    LabeledContent("Still to sort", value: "\(count(.untriaged))")
-                } header: {
-                    Text("Contacts")
-                } footer: {
-                    Text("New contacts are picked up every time the app opens. Your sorting is never overwritten.")
-                }
+                contactsSection
             }
             .formStyle(.grouped)
             .navigationTitle("Settings")
         }
         .task(id: permissionAsked) {
             notificationStatus = await ReminderScheduler.authorizationStatus()
+        }
+        .onChange(of: remindersEnabled) { engine.scheduleReschedule() }
+        .onChange(of: reminderMinutes) { engine.scheduleReschedule() }
+    }
+
+    // MARK: - Sections
+
+    private var remindersSection: some View {
+        Section {
+            Toggle("Reminders", isOn: $remindersEnabled)
+            DatePicker("Time", selection: reminderTime, displayedComponents: .hourAndMinute)
+                .disabled(!remindersEnabled)
+            if remindersEnabled {
+                notificationPermissionRow
+            }
+        } header: {
+            Text("Reminders")
+        } footer: {
+            Text("When someone is due you get a notification at this time with Message, Push back a day, and Already reached out. Set Check In's notification style to Persistent in System Settings → Notifications so they stay until you act.")
+        }
+    }
+
+    private var messagesSection: some View {
+        Section {
+            switch engine.messagesAccess {
+            case .granted:
+                LabeledContent("Messages history", value: "Connected")
+                if let scanned = engine.lastMessageScan {
+                    LabeledContent("Last checked", value: scanned.formatted(.relative(presentation: .named)))
+                }
+            case .denied, .unknown:
+                Text("Check In needs Full Disk Access to see when you last texted someone. It only reads the Messages database and never sends anything.")
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button("Open Full Disk Access") {
+                        if let url = SystemLinks.fullDiskAccessSettings { openURL(url) }
+                    }
+                    Button("Show app in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                    }
+                }
+            case .failed(let message):
+                Text("Couldn't read Messages: \(message)")
+                    .foregroundStyle(.red)
+            }
+            Button("Check Messages now", systemImage: "arrow.clockwise") {
+                Task {
+                    await engine.scanMessages()
+                    await engine.reschedule()
+                }
+            }
+        } header: {
+            Text("Messages")
+        } footer: {
+            Text("Every hour, and just before your reminder time, Check In looks at the last text you sent each person. If you've texted them since the last check-in, their next one moves to a full cycle from that text.")
+        }
+    }
+
+    private var contactsSection: some View {
+        Section {
+            Button(engine.isSyncing ? "Scanning…" : "Re-scan contacts", systemImage: "arrow.clockwise") {
+                Task { await engine.syncContacts() }
+            }
+            .disabled(engine.isSyncing)
+            LabeledContent("Tracked", value: "\(count(.tracked))")
+            LabeledContent("Not tracked", value: "\(count(.skipped))")
+            LabeledContent("Still to sort", value: "\(count(.untriaged))")
+        } header: {
+            Text("Contacts")
+        } footer: {
+            Text("New contacts are picked up every time the app opens. Your sorting is never overwritten.")
         }
     }
 
@@ -63,6 +111,7 @@ struct SettingsView: View {
                     _ = await ReminderScheduler.requestPermission()
                     permissionAsked = true
                     notificationStatus = await ReminderScheduler.authorizationStatus()
+                    engine.scheduleReschedule()
                 }
             }
         case .denied:
@@ -70,7 +119,7 @@ struct SettingsView: View {
                 Text("Notifications are off for Check In.")
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Open Settings") {
+                Button("Open System Settings") {
                     if let url = SystemLinks.notificationSettings { openURL(url) }
                 }
             }
@@ -94,11 +143,8 @@ struct SettingsView: View {
     }
 }
 
-#if os(macOS)
-import ServiceManagement
-
 /// Starts Check In when you log in so it sits in the menu bar and keeps
-/// the reminder schedule fresh.
+/// reminders and Messages checks running.
 private struct LoginItemSection: View {
     @State private var status = SMAppService.mainApp.status
     @State private var errorMessage: String?
@@ -141,4 +187,3 @@ private struct LoginItemSection: View {
         status = SMAppService.mainApp.status
     }
 }
-#endif

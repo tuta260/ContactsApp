@@ -57,7 +57,12 @@ final class TrackedContact {
         let calendar = Calendar.current
         let due: Date
         if let last = lastContactedAt {
-            due = calendar.date(byAdding: .day, value: bucket.cadenceDays, to: last) ?? last
+            due = max(
+                calendar.date(byAdding: .day, value: bucket.cadenceDays, to: last) ?? last,
+                // Keeps the first round spread out even when old message
+                // history says you're long overdue with lots of people.
+                firstDueAt ?? .distantPast
+            )
         } else if let firstDueAt {
             due = firstDueAt
         } else {

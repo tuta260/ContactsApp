@@ -5,6 +5,7 @@ import SwiftUI
 
 /// The menu bar icon: shows how many people are due right now.
 struct MenuBarLabel: View {
+    @Environment(\.openWindow) private var openWindow
     @Query(filter: #Predicate<TrackedContact> { $0.statusRaw == "tracked" })
     private var tracked: [TrackedContact]
 
@@ -15,6 +16,11 @@ struct MenuBarLabel: View {
                 Image(systemName: due > 0 ? "person.2.wave.2.fill" : "person.2.wave.2")
                 if due > 0 { Text("\(due)") }
             }
+        }
+        .onAppear {
+            // The menu bar icon is always alive, so it lends its openWindow
+            // action to notification handlers that need to reopen the window.
+            AppRouter.shared.openMainWindowAction = { openWindow(id: "main") }
         }
     }
 }

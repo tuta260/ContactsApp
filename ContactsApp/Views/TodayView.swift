@@ -71,6 +71,12 @@ struct TodayView: View {
         .task(id: permissionAsked) {
             notificationStatus = await ReminderScheduler.authorizationStatus()
         }
+        .onChange(of: AppRouter.shared.messageMatchKey, initial: true) { _, key in
+            // A reminder's "Message" button asked to open this person.
+            guard let key, let contact = tracked.first(where: { $0.matchKey == key }) else { return }
+            messaging = contact
+            AppRouter.shared.messageMatchKey = nil
+        }
     }
 
     private var reminderBanner: some View {
@@ -87,6 +93,7 @@ struct TodayView: View {
                     Task {
                         _ = await ReminderScheduler.requestPermission()
                         permissionAsked = true
+                        CheckInEngine.shared.scheduleReschedule()
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -113,6 +120,11 @@ private struct DueRow: View {
                 Text(dueText)
                     .font(.caption)
                     .foregroundStyle(due <= .now ? .orange : .secondary)
+                if let last = contact.lastContactedAt {
+                    Text("Last reached out \(ReminderScheduler.elapsed(from: last, to: .now)) ago")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer()
             Button("Message", action: onMessage)
@@ -137,6 +149,7 @@ private struct DueRow: View {
     @ViewBuilder
     private var actions: some View {
         Button("Reached out", systemImage: "checkmark.circle") { contact.markReachedOut() }
+        Button("Push back a day", systemImage: "moon.zzz") { contact.snooze(days: 1) }
         Button("Snooze 3 days", systemImage: "moon.zzz") { contact.snooze(days: 3) }
         Button("Snooze 1 week", systemImage: "moon.zzz") { contact.snooze(days: 7) }
     }

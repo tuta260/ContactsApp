@@ -3,25 +3,13 @@ import SwiftUI
 
 @main
 struct ContactsAppApp: App {
-    #if os(macOS)
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    #else
-    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    #endif
 
-    /// One database shared by the main window and the menu bar.
-    private let container: ModelContainer = {
-        do {
-            return try ModelContainer(for: Bucket.self, TrackedContact.self)
-        } catch {
-            fatalError("Couldn't open the Check In database: \(error)")
-        }
-    }()
+    private var container: ModelContainer { CheckInEngine.shared.container }
 
     var body: some Scene {
-        #if os(macOS)
-        // A single window, so the menu bar's "Open" brings it back instead of
-        // opening a second copy. Closing it leaves the app in the menu bar.
+        // A single window, so "Open" brings it back instead of opening a
+        // second copy. Closing it leaves the app running in the menu bar.
         Window("Check In", id: "main") {
             RootView()
         }
@@ -36,11 +24,5 @@ struct ContactsAppApp: App {
                 .modelContainer(container)
         }
         .menuBarExtraStyle(.window)
-        #else
-        WindowGroup {
-            RootView()
-        }
-        .modelContainer(container)
-        #endif
     }
 }

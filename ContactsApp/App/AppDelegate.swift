@@ -1,21 +1,29 @@
+import AppKit
 import Foundation
 import Observation
 import UserNotifications
-#if os(macOS)
-import AppKit
-#else
-import UIKit
-#endif
 
-/// Lets things outside the main window (notification taps, the menu bar)
-/// ask the main window to switch tabs.
+/// Lets things outside the main window (notifications, the menu bar) open
+/// the window on a given tab or person.
 @Observable
 final class AppRouter {
     static let shared = AppRouter()
+
     var requestedTab: AppTab?
+    /// Set to open the message sheet for this person.
+    var messageMatchKey: String?
+
+    /// Captured from a SwiftUI view that is always alive (the menu bar icon),
+    /// so code outside SwiftUI can reopen the main window.
+    @ObservationIgnored var openMainWindowAction: (() -> Void)?
+
+    func showMainWindow() {
+        openMainWindowAction?()
+        NSApp.activate()
+    }
 }
 
-/// Shows reminders even while the app is open, and opens Today when one is tapped.
+/// Shows reminders even while the app is in front, and handles the buttons.
 final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationRouter()
 
@@ -30,28 +38,22 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
+        let action = response.actionIdentifier
+        let matchKey = response.notification.request.content.userInfo["matchKey"] as? String
         await MainActor.run {
-            AppRouter.shared.requestedTab = .today
+            CheckInEngine.shared.handleNotification(action: action, matchKey: matchKey)
         }
     }
 }
 
-// The delegate must be set before launch finishes so a tap that launched
-// the app is still delivered.
-#if os(macOS)
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// The delegate must be set before launch finishes so a notification
+    /// button that launched the app is still delivered.
     func applicationWillFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = NotificationRouter.shared
     }
-}
-#else
-final class AppDelegate: NSObject, UIApplicationDelegate {
-    func application(
-        _ application: UIApplication,
-        willFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
-    ) -> Bool {
-        UNUserNotificationCenter.current().delegate = NotificationRouter.shared
-        return true
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        CheckInEngine.shared.start()
     }
 }
-#endif
