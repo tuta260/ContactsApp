@@ -45,7 +45,11 @@ struct RootView: View {
             await rescheduleReminders()
         }
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
+            guard phase == .active else {
+                // Belt and braces: flush anything unsaved when leaving the app.
+                try? context.save()
+                return
+            }
             foregroundTick += 1
             // Pick up permission changes made in Settings while the app was in the background.
             let latest = ContactsService.currentAccess()

@@ -6,6 +6,7 @@ struct BucketsView: View {
     @Query(sort: \Bucket.sortOrder) private var buckets: [Bucket]
     @Query(filter: #Predicate<TrackedContact> { $0.statusRaw == "skipped" })
     private var skipped: [TrackedContact]
+    @State private var showingNewBucket = false
 
     var body: some View {
         NavigationStack {
@@ -25,6 +26,10 @@ struct BucketsView: View {
                         offsets.map { buckets[$0] }.forEach(delete)
                     }
                     .onMove(perform: move)
+
+                    Button("Add bucket", systemImage: "plus.circle.fill") {
+                        showingNewBucket = true
+                    }
                 }
 
                 Section {
@@ -40,34 +45,27 @@ struct BucketsView: View {
             .navigationTitle("Buckets")
             .toolbar {
                 ToolbarItem {
-                    Button("New bucket", systemImage: "plus", action: addBucket)
+                    Button("New bucket", systemImage: "plus") { showingNewBucket = true }
                 }
             }
+            .sheet(isPresented: $showingNewBucket) {
+                NewBucketSheet()
+            }
         }
-    }
-
-    private func addBucket() {
-        let next = (buckets.map(\.sortOrder).max() ?? -1) + 1
-        context.insert(Bucket(
-            name: "New bucket",
-            emoji: "⭐️",
-            cadenceDays: 30,
-            messageTemplate: "Hey {firstName}! How's it going?",
-            sortOrder: next,
-            keywords: []
-        ))
     }
 
     /// People in a deleted bucket go back to the sorting queue.
     private func delete(_ bucket: Bucket) {
         for contact in bucket.contacts ?? [] { contact.resetTriage() }
         context.delete(bucket)
+        try? context.save()
     }
 
     private func move(from source: IndexSet, to destination: Int) {
         var reordered = buckets
         reordered.move(fromOffsets: source, toOffset: destination)
         for (index, bucket) in reordered.enumerated() { bucket.sortOrder = index }
+        try? context.save()
     }
 }
 
@@ -155,6 +153,18 @@ private struct BucketEditor: View {
                 .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
                 .filter { !$0.isEmpty }
         }
+        .task(id: editSignature) {
+            // Save shortly after typing pauses.
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            try? bucket.modelContext?.save()
+        }
+        .onDisappear { try? bucket.modelContext?.save() }
+    }
+
+    private var editSignature: String {
+        [bucket.name, bucket.emoji, String(bucket.cadenceDays), bucket.messageTemplate, keywordText]
+            .joined(separator: "\u{1F}")
     }
 }
 

@@ -10,9 +10,11 @@ nonisolated struct ContactSnapshot: Sendable {
     let phoneNumbers: [String]
     let emails: [String]
 
-    var isEmpty: Bool {
-        givenName.isEmpty && familyName.isEmpty && organization.isEmpty
-            && phoneNumbers.isEmpty && emails.isEmpty
+    /// Only contacts with a first or last name are people worth sorting.
+    /// Number-only entries and businesses are left out.
+    var hasPersonName: Bool {
+        !givenName.trimmingCharacters(in: .whitespaces).isEmpty
+            || !familyName.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     /// Same person → same key on Mac and iPhone, even though

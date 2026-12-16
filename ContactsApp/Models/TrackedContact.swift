@@ -39,6 +39,11 @@ final class TrackedContact {
         set { statusRaw = newValue.rawValue }
     }
 
+    var hasPersonName: Bool {
+        !givenName.trimmingCharacters(in: .whitespaces).isEmpty
+            || !familyName.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     var displayName: String {
         let full = [givenName, familyName].filter { !$0.isEmpty }.joined(separator: " ")
         if !full.isEmpty { return full }
@@ -96,6 +101,7 @@ final class TrackedContact {
         if lastContactedAt == nil {
             firstDueAt = Self.spreadFirstDue(cadence: bucket.cadenceDays, key: matchKey)
         }
+        persist()
     }
 
     func skip() {
@@ -104,6 +110,7 @@ final class TrackedContact {
         triagedAt = .now
         firstDueAt = nil
         snoozedUntil = nil
+        persist()
     }
 
     func resetTriage() {
@@ -112,16 +119,25 @@ final class TrackedContact {
         triagedAt = nil
         firstDueAt = nil
         snoozedUntil = nil
+        persist()
     }
 
     func markReachedOut() {
         lastContactedAt = .now
         snoozedUntil = nil
+        persist()
     }
 
     func snooze(days: Int) {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: .now)
         snoozedUntil = calendar.date(byAdding: .day, value: days, to: today)
+        persist()
+    }
+
+    /// Writes to disk immediately instead of waiting for autosave, so a
+    /// force-quit (or Stop in Xcode) never loses a decision.
+    private func persist() {
+        try? modelContext?.save()
     }
 }
