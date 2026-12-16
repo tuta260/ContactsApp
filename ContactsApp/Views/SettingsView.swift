@@ -30,6 +30,10 @@ struct SettingsView: View {
                     Text("One notification a day listing who's due. The app icon shows how many people are due now.")
                 }
 
+                #if os(macOS)
+                LoginItemSection()
+                #endif
+
                 Section {
                     Button(isSyncing ? "Scanning…" : "Re-scan contacts", systemImage: "arrow.clockwise", action: onRescan)
                         .disabled(isSyncing)
@@ -89,3 +93,52 @@ struct SettingsView: View {
         allContacts.filter { $0.status == status }.count
     }
 }
+
+#if os(macOS)
+import ServiceManagement
+
+/// Starts Check In when you log in so it sits in the menu bar and keeps
+/// the reminder schedule fresh.
+private struct LoginItemSection: View {
+    @State private var status = SMAppService.mainApp.status
+    @State private var errorMessage: String?
+
+    var body: some View {
+        Section {
+            Toggle("Open at login", isOn: Binding(
+                get: { status == .enabled || status == .requiresApproval },
+                set: setEnabled
+            ))
+            if status == .requiresApproval {
+                HStack {
+                    Text("Approve Check In under Login Items to finish.")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+                }
+            }
+            if let errorMessage {
+                Text(errorMessage).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Mac")
+        } footer: {
+            Text("Check In lives in the menu bar and shows how many people are due. Closing the window keeps it running there; use Quit in the menu bar to stop it.")
+        }
+    }
+
+    private func setEnabled(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            errorMessage = nil
+        } catch {
+            errorMessage = "Couldn't change the login item: \(error.localizedDescription)"
+        }
+        status = SMAppService.mainApp.status
+    }
+}
+#endif

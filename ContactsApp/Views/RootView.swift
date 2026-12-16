@@ -59,6 +59,12 @@ struct RootView: View {
                 if latest == .granted { Task { await syncContacts() } }
             }
         }
+        .onChange(of: AppRouter.shared.requestedTab) { _, requested in
+            guard let requested, access == .granted else { return }
+            tab = requested
+            choseStartingTab = true
+            AppRouter.shared.requestedTab = nil
+        }
         .alert("Couldn't read contacts", isPresented: .constant(syncError != nil)) {
             Button("OK") { syncError = nil }
         } message: {
@@ -141,6 +147,12 @@ struct RootView: View {
     private func chooseStartingTab() {
         guard !choseStartingTab else { return }
         choseStartingTab = true
+        if let requested = AppRouter.shared.requestedTab {
+            // Launched by tapping a reminder or the menu bar.
+            tab = requested
+            AppRouter.shared.requestedTab = nil
+            return
+        }
         let waiting = FetchDescriptor<TrackedContact>(predicate: #Predicate { $0.statusRaw == "untriaged" })
         let unsorted = (try? context.fetchCount(waiting)) ?? 0
         tab = unsorted > 0 ? .sort : .today

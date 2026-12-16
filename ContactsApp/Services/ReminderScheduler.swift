@@ -7,13 +7,15 @@ nonisolated struct DailyReminder: Sendable {
     let names: [String]
 }
 
-/// Schedules one notification per day for the next two weeks, each listing
-/// who's due by then. iOS keeps at most 64 pending notifications per app, so
-/// a daily summary scales where one reminder per person would not. The
-/// schedule is rebuilt whenever due dates change or the app opens.
+/// Schedules one notification per day for the next 30 days, each listing
+/// who's due by then. The system delivers them even when the app is closed.
+/// iOS keeps at most 64 pending notifications per app, so a daily summary
+/// scales where one reminder per person would not. The schedule is rebuilt
+/// whenever due dates change or the app opens, so as long as you open the
+/// app at least once a month the reminders never run out.
 nonisolated enum ReminderScheduler {
     private static let idPrefix = "checkin.daily."
-    static let daysAhead = 14
+    static let daysAhead = 30
 
     static func authorizationStatus() async -> UNAuthorizationStatus {
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
