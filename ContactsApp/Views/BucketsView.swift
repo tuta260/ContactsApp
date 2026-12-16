@@ -2,33 +2,101 @@ import SwiftData
 import SwiftUI
 
 struct BucketsView: View {
+    @Environment(\.modelContext) private var context
     @Query(sort: \Bucket.sortOrder) private var buckets: [Bucket]
+    @Query(filter: #Predicate<TrackedContact> { $0.statusRaw == "skipped" })
+    private var skipped: [TrackedContact]
 
     var body: some View {
         NavigationStack {
-            List(buckets) { bucket in
-                NavigationLink {
-                    BucketEditor(bucket: bucket)
-                } label: {
-                    HStack {
-                        Text(bucket.emoji).font(.title2)
-                        VStack(alignment: .leading) {
-                            Text(bucket.name).font(.headline)
-                            Text("Every \(bucket.cadenceDays) days · \(bucket.trackedCount) people")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+            List {
+                Section {
+                    ForEach(buckets) { bucket in
+                        NavigationLink {
+                            BucketEditor(bucket: bucket)
+                        } label: {
+                            BucketRow(bucket: bucket)
+                        }
+                        .contextMenu {
+                            Button("Delete", systemImage: "trash", role: .destructive) { delete(bucket) }
                         }
                     }
+                    .onDelete { offsets in
+                        offsets.map { buckets[$0] }.forEach(delete)
+                    }
+                    .onMove(perform: move)
+                }
+
+                Section {
+                    NavigationLink {
+                        SkippedView()
+                    } label: {
+                        LabeledContent("Not tracked", value: "\(skipped.count)")
+                    }
+                } footer: {
+                    Text("People you skipped while sorting. You can send any of them back to be sorted.")
                 }
             }
             .navigationTitle("Buckets")
+            .toolbar {
+                ToolbarItem {
+                    Button("New bucket", systemImage: "plus", action: addBucket)
+                }
+            }
+        }
+    }
+
+    private func addBucket() {
+        let next = (buckets.map(\.sortOrder).max() ?? -1) + 1
+        context.insert(Bucket(
+            name: "New bucket",
+            emoji: "⭐️",
+            cadenceDays: 30,
+            messageTemplate: "Hey {firstName}! How's it going?",
+            sortOrder: next,
+            keywords: []
+        ))
+    }
+
+    /// People in a deleted bucket go back to the sorting queue.
+    private func delete(_ bucket: Bucket) {
+        for contact in bucket.contacts ?? [] { contact.resetTriage() }
+        context.delete(bucket)
+    }
+
+    private func move(from source: IndexSet, to destination: Int) {
+        var reordered = buckets
+        reordered.move(fromOffsets: source, toOffset: destination)
+        for (index, bucket) in reordered.enumerated() { bucket.sortOrder = index }
+    }
+}
+
+private struct BucketRow: View {
+    let bucket: Bucket
+
+    var body: some View {
+        HStack {
+            Text(bucket.emoji).font(.title2)
+            VStack(alignment: .leading) {
+                Text(bucket.name).font(.headline)
+                Text("Every \(bucket.cadenceDays) days · \(bucket.trackedCount) people")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }
 
 private struct BucketEditor: View {
     @Bindable var bucket: Bucket
+    @Query(sort: \Bucket.sortOrder) private var allBuckets: [Bucket]
     @State private var keywordText = ""
+
+    private var people: [TrackedContact] {
+        (bucket.contacts ?? [])
+            .filter { $0.status == .tracked }
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
 
     var body: some View {
         Form {
@@ -54,6 +122,29 @@ private struct BucketEditor: View {
             } footer: {
                 Text("Saying any of these while sorting picks this bucket. Separate with commas.")
             }
+            Section("People (\(people.count))") {
+                if people.isEmpty {
+                    Text("Nobody yet.").foregroundStyle(.secondary)
+                }
+                ForEach(people) { contact in
+                    HStack {
+                        Text(contact.displayName)
+                        Spacer()
+                        Menu {
+                            ForEach(allBuckets.filter { $0 !== bucket }) { other in
+                                Button("Move to \(other.emoji) \(other.name)") { contact.assign(to: other) }
+                            }
+                            Divider()
+                            Button("Stop tracking", systemImage: "eye.slash") { contact.skip() }
+                            Button("Sort again", systemImage: "arrow.uturn.backward") { contact.resetTriage() }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
         .navigationTitle(bucket.name)
@@ -63,6 +154,38 @@ private struct BucketEditor: View {
                 .split(separator: ",")
                 .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
                 .filter { !$0.isEmpty }
+        }
+    }
+}
+
+private struct SkippedView: View {
+    @Query(filter: #Predicate<TrackedContact> { $0.statusRaw == "skipped" })
+    private var skipped: [TrackedContact]
+
+    private var sorted: [TrackedContact] {
+        skipped.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
+
+    var body: some View {
+        List(sorted) { contact in
+            HStack {
+                Text(contact.displayName)
+                Spacer()
+                Button("Sort again") { contact.resetTriage() }
+                    .buttonStyle(.bordered)
+            }
+        }
+        .overlay {
+            if skipped.isEmpty {
+                ContentUnavailableView("Nobody skipped", systemImage: "person.crop.circle.badge.checkmark")
+            }
+        }
+        .navigationTitle("Not tracked")
+        .toolbar {
+            ToolbarItem {
+                Button("Sort all again") { skipped.forEach { $0.resetTriage() } }
+                    .disabled(skipped.isEmpty)
+            }
         }
     }
 }

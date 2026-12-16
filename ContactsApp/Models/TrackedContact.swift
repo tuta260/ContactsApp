@@ -24,6 +24,10 @@ final class TrackedContact {
     var statusRaw: String = TriageStatus.untriaged.rawValue
     var triagedAt: Date?
     var lastContactedAt: Date?
+    /// First check-in date, spread across one cadence so sorting hundreds of
+    /// people at once doesn't make them all due on the same day.
+    var firstDueAt: Date?
+    var snoozedUntil: Date?
     var bucket: Bucket?
 
     init(snapshot: ContactSnapshot) {
@@ -45,8 +49,34 @@ final class TrackedContact {
     /// When this person is next due for a check-in, if they're tracked.
     var nextDueDate: Date? {
         guard status == .tracked, let bucket else { return nil }
-        let anchor = lastContactedAt ?? triagedAt ?? .now
-        return Calendar.current.date(byAdding: .day, value: bucket.cadenceDays, to: anchor)
+        let calendar = Calendar.current
+        let due: Date
+        if let last = lastContactedAt {
+            due = calendar.date(byAdding: .day, value: bucket.cadenceDays, to: last) ?? last
+        } else if let firstDueAt {
+            due = firstDueAt
+        } else {
+            let anchor = triagedAt ?? .now
+            due = calendar.date(byAdding: .day, value: bucket.cadenceDays, to: anchor) ?? anchor
+        }
+        if let snoozedUntil, snoozedUntil > due { return snoozedUntil }
+        return due
+    }
+
+    var isDue: Bool {
+        guard let nextDueDate else { return false }
+        return nextDueDate <= .now
+    }
+
+    /// A day between 1 and `cadence` days from now, derived from the match key
+    /// so the same person lands on the same day on every device.
+    static func spreadFirstDue(cadence: Int, key: String, from start: Date = .now) -> Date {
+        var hash: UInt64 = 5381
+        for byte in key.utf8 { hash = (hash &* 33) &+ UInt64(byte) }
+        let offset = Int(hash % UInt64(max(cadence, 1))) + 1
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: start)
+        return calendar.date(byAdding: .day, value: offset, to: day) ?? day
     }
 
     func update(from snapshot: ContactSnapshot) {
@@ -63,17 +93,35 @@ final class TrackedContact {
         self.bucket = bucket
         status = .tracked
         triagedAt = .now
+        if lastContactedAt == nil {
+            firstDueAt = Self.spreadFirstDue(cadence: bucket.cadenceDays, key: matchKey)
+        }
     }
 
     func skip() {
         bucket = nil
         status = .skipped
         triagedAt = .now
+        firstDueAt = nil
+        snoozedUntil = nil
     }
 
     func resetTriage() {
         bucket = nil
         status = .untriaged
         triagedAt = nil
+        firstDueAt = nil
+        snoozedUntil = nil
+    }
+
+    func markReachedOut() {
+        lastContactedAt = .now
+        snoozedUntil = nil
+    }
+
+    func snooze(days: Int) {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        snoozedUntil = calendar.date(byAdding: .day, value: days, to: today)
     }
 }

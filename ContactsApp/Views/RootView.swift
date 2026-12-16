@@ -2,16 +2,26 @@ import SwiftData
 import SwiftUI
 
 enum AppTab: Hashable {
-    case sort, today, buckets
+    case sort, today, buckets, settings
 }
 
 struct RootView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
+
+    @Query(filter: #Predicate<TrackedContact> { $0.statusRaw == "tracked" })
+    private var tracked: [TrackedContact]
+
+    @AppStorage("remindersEnabled") private var remindersEnabled = true
+    @AppStorage("reminderMinutes") private var reminderMinutes = 600
+    @AppStorage("notificationPermissionAsked") private var permissionAsked = false
+
     @State private var access = ContactsService.currentAccess()
     @State private var isSyncing = false
     @State private var syncError: String?
     @State private var tab: AppTab = .sort
+    /// Bumped when the app comes to the foreground so reminders are rebuilt for the new day.
+    @State private var foregroundTick = 0
 
     var body: some View {
         Group {
@@ -28,9 +38,16 @@ struct RootView: View {
             DefaultBuckets.seedIfNeeded(in: context)
             if access == .granted { await syncContacts() }
         }
+        .task(id: reminderKey) {
+            // Debounce so a burst of sorting only reschedules once.
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            await rescheduleReminders()
+        }
         .onChange(of: scenePhase) { _, phase in
-            // Pick up permission changes made in Settings while the app was in the background.
             guard phase == .active else { return }
+            foregroundTick += 1
+            // Pick up permission changes made in Settings while the app was in the background.
             let latest = ContactsService.currentAccess()
             if latest != access {
                 access = latest
@@ -52,11 +69,46 @@ struct RootView: View {
             Tab("Today", systemImage: "bell", value: AppTab.today) {
                 TodayView()
             }
+            .badge(dueNowCount)
             Tab("Buckets", systemImage: "tray.2", value: AppTab.buckets) {
                 BucketsView()
             }
+            Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
+                SettingsView(isSyncing: isSyncing) {
+                    Task { await syncContacts() }
+                }
+            }
         }
     }
+
+    // MARK: - Reminders
+
+    private var dueNowCount: Int {
+        tracked.filter(\.isDue).count
+    }
+
+    /// Changes whenever anything that affects the reminder schedule changes.
+    private var reminderKey: Int {
+        var hasher = Hasher()
+        hasher.combine(remindersEnabled)
+        hasher.combine(reminderMinutes)
+        hasher.combine(permissionAsked)
+        hasher.combine(foregroundTick)
+        for contact in tracked {
+            hasher.combine(contact.nextDueDate)
+        }
+        return hasher.finalize()
+    }
+
+    private func rescheduleReminders() async {
+        let dues = tracked.compactMap { contact in
+            contact.nextDueDate.map { (date: $0, name: contact.givenName.isEmpty ? contact.displayName : contact.givenName) }
+        }
+        let plan = ReminderScheduler.plan(dues: dues, minutesAfterMidnight: reminderMinutes)
+        await ReminderScheduler.apply(plan, enabled: remindersEnabled, dueNow: dueNowCount)
+    }
+
+    // MARK: - Contacts
 
     private func requestAccess() {
         Task {
@@ -67,6 +119,7 @@ struct RootView: View {
     }
 
     private func syncContacts() async {
+        guard !isSyncing else { return }
         isSyncing = true
         defer { isSyncing = false }
         do {
@@ -103,16 +156,8 @@ private struct DeniedView: View {
             Text("Turn on Contacts access for Check In in Settings, then come back.")
         } actions: {
             Button("Open Settings") {
-                if let url = settingsURL { openURL(url) }
+                if let url = SystemLinks.contactsSettings { openURL(url) }
             }
         }
-    }
-
-    private var settingsURL: URL? {
-        #if os(macOS)
-        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts")
-        #else
-        URL(string: UIApplication.openSettingsURLString)
-        #endif
     }
 }
