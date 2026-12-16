@@ -20,6 +20,7 @@ struct RootView: View {
     @State private var isSyncing = false
     @State private var syncError: String?
     @State private var tab: AppTab = .sort
+    @State private var choseStartingTab = false
     /// Bumped when the app comes to the foreground so reminders are rebuilt for the new day.
     @State private var foregroundTick = 0
 
@@ -132,6 +133,17 @@ struct RootView: View {
         } catch {
             syncError = error.localizedDescription
         }
+        chooseStartingTab()
+    }
+
+    /// Once per launch: start on Sort while people are waiting to be sorted,
+    /// otherwise on Today.
+    private func chooseStartingTab() {
+        guard !choseStartingTab else { return }
+        choseStartingTab = true
+        let waiting = FetchDescriptor<TrackedContact>(predicate: #Predicate { $0.statusRaw == "untriaged" })
+        let unsorted = (try? context.fetchCount(waiting)) ?? 0
+        tab = unsorted > 0 ? .sort : .today
     }
 }
 
