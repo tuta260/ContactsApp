@@ -175,15 +175,30 @@ final class CheckInEngine {
         }
 
         for reminder in openCustomReminders() {
-            let item = ReminderItem(
-                kind: .custom,
-                key: reminder.id.uuidString,
-                name: reminder.title,
-                detail: reminder.audienceDescription,
-                lastContactedAt: nil,
-                due: reminder.dueAt,
-                exactTime: true
-            )
+            let item: ReminderItem
+            if let person = reminder.singlePerson {
+                // Looks like their regular check-in, with your note added.
+                item = ReminderItem(
+                    kind: .custom,
+                    key: reminder.id.uuidString,
+                    name: person.givenName.isEmpty ? person.displayName : person.givenName,
+                    detail: person.bucket?.label ?? "Reminder",
+                    lastContactedAt: person.lastContactedAt,
+                    due: reminder.dueAt,
+                    exactTime: true,
+                    note: reminder.title
+                )
+            } else {
+                item = ReminderItem(
+                    kind: .custom,
+                    key: reminder.id.uuidString,
+                    name: reminder.title,
+                    detail: reminder.audienceDescription,
+                    lastContactedAt: nil,
+                    due: reminder.dueAt,
+                    exactTime: true
+                )
+            }
             items.append(item)
             if reminder.isOverdue { dueIDs.insert(item.id) }
         }
@@ -237,6 +252,8 @@ final class CheckInEngine {
             } else if action == ReminderScheduler.Action.pickDate {
                 router.snoozeTarget = .custom(key)
                 router.showMainWindow()
+            } else if action == ReminderScheduler.Action.message, let person = reminder.singlePerson {
+                SystemLinks.openConversation(phones: person.phoneNumbers, emails: person.emails)
             } else {
                 router.requestedTab = .reminders
                 router.showMainWindow()

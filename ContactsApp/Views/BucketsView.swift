@@ -113,7 +113,14 @@ private struct BucketEditor: View {
                 }
                 ForEach(people) { contact in
                     HStack {
-                        Text(contact.displayName)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(contact.displayName)
+                            if let reminder = contact.deferredTo {
+                                Text("Check-in waits for your reminder on \(reminder.dueAt.formatted(.dateTime.month().day()))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                         Spacer()
                         Menu {
                             Button("Add a reminder…", systemImage: "note.text.badge.plus") {

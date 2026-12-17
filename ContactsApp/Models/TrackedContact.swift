@@ -54,7 +54,33 @@ final class TrackedContact {
     }
 
     /// When this person is next due for a check-in, if they're tracked.
+    /// If you've written a reminder for them (or their whole bucket) that
+    /// comes later than the check-in would, the check-in waits for that
+    /// reminder instead, so you're only nudged once, with your note.
     var nextDueDate: Date? {
+        guard let regular = regularDueDate else { return nil }
+        return deferredTo == nil ? regular : nil
+    }
+
+    /// Open custom reminders that include this person, directly or through
+    /// their bucket.
+    var openCustomReminders: [CustomReminder] {
+        let direct = customReminders ?? []
+        let viaBucket = bucket?.customReminders ?? []
+        return (direct + viaBucket).filter { !$0.isDone }
+    }
+
+    /// The reminder the regular check-in is waiting for: the soonest one you
+    /// wrote that's on or after the date the check-in would have been.
+    var deferredTo: CustomReminder? {
+        guard let regular = regularDueDate else { return nil }
+        return openCustomReminders
+            .filter { $0.dueAt >= regular }
+            .min { $0.dueAt < $1.dueAt }
+    }
+
+    /// The bucket-cadence check-in date, ignoring custom reminders.
+    var regularDueDate: Date? {
         guard status == .tracked, let bucket, bucket.sendsReminders else { return nil }
         let calendar = Calendar.current
         let due: Date

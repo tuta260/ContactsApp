@@ -21,6 +21,9 @@ nonisolated struct ReminderItem: Sendable {
     let due: Date
     /// Fire at `due` itself rather than at the daily reminder time.
     let exactTime: Bool
+    /// For a custom reminder about one person: shown like a regular
+    /// check-in for them, with this note added.
+    var note: String? = nil
 
     var id: String { "\(kind.rawValue).\(key)" }
 }
@@ -43,6 +46,8 @@ nonisolated enum ReminderScheduler {
     enum Category {
         static let person = "CHECKIN"
         static let custom = "CUSTOM"
+        /// A custom reminder about one person: same buttons as a check-in.
+        static let customPerson = "CUSTOM_PERSON"
     }
 
     /// Notification buttons. macOS shows them in the notification's
@@ -71,15 +76,16 @@ nonisolated enum ReminderScheduler {
         let nextWeek = UNNotificationAction(identifier: Action.nextWeek, title: "Remind me next week", options: [])
         let pick = UNNotificationAction(identifier: Action.pickDate, title: "Pick a date…", options: [.foreground])
 
+        let personActions = [
+            UNNotificationAction(identifier: Action.message, title: "Open in Messages", options: [.foreground]),
+            UNNotificationAction(identifier: Action.done, title: "Already reached out", options: []),
+            tomorrow, threeDays, nextWeek, pick,
+        ]
         let person = UNNotificationCategory(
-            identifier: Category.person,
-            actions: [
-                UNNotificationAction(identifier: Action.message, title: "Open in Messages", options: [.foreground]),
-                UNNotificationAction(identifier: Action.done, title: "Already reached out", options: []),
-                tomorrow, threeDays, nextWeek, pick,
-            ],
-            intentIdentifiers: [],
-            options: []
+            identifier: Category.person, actions: personActions, intentIdentifiers: [], options: []
+        )
+        let customPerson = UNNotificationCategory(
+            identifier: Category.customPerson, actions: personActions, intentIdentifiers: [], options: []
         )
         let custom = UNNotificationCategory(
             identifier: Category.custom,
@@ -90,7 +96,7 @@ nonisolated enum ReminderScheduler {
             intentIdentifiers: [],
             options: []
         )
-        UNUserNotificationCenter.current().setNotificationCategories([person, custom])
+        UNUserNotificationCenter.current().setNotificationCategories([person, custom, customPerson])
     }
 
     static func authorizationStatus() async -> UNAuthorizationStatus {
@@ -163,9 +169,16 @@ nonisolated enum ReminderScheduler {
                 content.body = personBody(for: item, at: reminder.fireDate)
                 content.categoryIdentifier = Category.person
             case .custom:
-                content.title = item.name
-                content.body = "Reach out to \(item.detail)"
-                content.categoryIdentifier = Category.custom
+                if let note = item.note {
+                    // About one person: a regular check-in, plus what to do.
+                    content.title = "Check in with \(item.name)"
+                    content.body = "\(note)\n\(personBody(for: item, at: reminder.fireDate))"
+                    content.categoryIdentifier = Category.customPerson
+                } else {
+                    content.title = item.name
+                    content.body = "Reach out to \(item.detail)"
+                    content.categoryIdentifier = Category.custom
+                }
             }
             content.sound = .default
             content.threadIdentifier = "checkin"

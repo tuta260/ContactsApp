@@ -58,11 +58,28 @@ final class CustomReminder {
         return trimmed.isEmpty ? "Reach out" : trimmed
     }
 
-    /// Marks it done. People picked individually also count as reached out.
+    /// Everyone this reminder covers: people picked individually plus
+    /// everyone currently tracked in the picked buckets.
+    var coveredPeople: [TrackedContact] {
+        var seen = Set<PersistentIdentifier>()
+        let all = (people ?? []) + (buckets ?? []).flatMap { $0.contacts ?? [] }
+        return all.filter { $0.status == .tracked && seen.insert($0.persistentModelID).inserted }
+    }
+
+    /// The single person this reminder is about, if it names exactly one
+    /// person and no buckets. Its notification then looks like a regular
+    /// check-in for them, plus the note.
+    var singlePerson: TrackedContact? {
+        guard (buckets ?? []).isEmpty, let people, people.count == 1 else { return nil }
+        return people.first
+    }
+
+    /// Marks it done. Everyone it covers counts as reached out, so their
+    /// regular check-ins restart from today.
     func complete() {
         isDone = true
         completedAt = .now
-        for person in people ?? [] where person.status == .tracked {
+        for person in coveredPeople {
             person.lastContactedAt = .now
             person.snoozedUntil = nil
         }
