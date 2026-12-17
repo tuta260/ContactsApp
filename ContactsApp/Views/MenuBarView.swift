@@ -1,9 +1,8 @@
-#if os(macOS)
 import AppKit
 import SwiftData
 import SwiftUI
 
-/// The menu bar icon: shows how many people are due right now.
+/// The menu bar icon: shows how many things are due right now.
 /// Kept deliberately simple: a TimelineView or @Query here sends the
 /// status item into an endless redraw loop at launch.
 struct MenuBarLabel: View {
@@ -28,37 +27,51 @@ struct MenuBarPanel: View {
     @Environment(\.openWindow) private var openWindow
     @Query(filter: #Predicate<TrackedContact> { $0.statusRaw == "tracked" })
     private var tracked: [TrackedContact]
-
-    private var due: [TrackedContact] {
-        tracked
-            .filter(\.isDue)
-            .sorted { ($0.nextDueDate ?? .distantFuture) < ($1.nextDueDate ?? .distantFuture) }
-    }
+    @Query(filter: #Predicate<CustomReminder> { !$0.isDone }, sort: \CustomReminder.dueAt)
+    private var openReminders: [CustomReminder]
 
     var body: some View {
-        let due = due
+        let reminders = openReminders.filter(\.isOverdue)
+        let due = tracked
+            .filter(\.isDue)
+            .sorted { ($0.nextDueDate ?? .distantFuture) < ($1.nextDueDate ?? .distantFuture) }
+        let total = reminders.count + due.count
+
         VStack(alignment: .leading, spacing: 10) {
-            Text(due.isEmpty ? "You're all caught up" : "\(due.count) to check in with")
+            Text(total == 0 ? "You're all caught up" : "\(total) due now")
                 .font(.headline)
 
-            if !due.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(due.prefix(8)) { contact in
-                        HStack {
-                            Text(contact.bucket?.emoji ?? "")
-                            Text(contact.displayName).lineLimit(1)
-                            Spacer()
-                            Button("Done") { contact.markReachedOut() }
-                                .buttonStyle(.borderless)
-                                .font(.caption)
-                        }
-                    }
-                    if due.count > 8 {
-                        Text("and \(due.count - 8) more")
+            ForEach(reminders.prefix(5)) { reminder in
+                HStack {
+                    Image(systemName: "note.text").foregroundStyle(.secondary)
+                    VStack(alignment: .leading) {
+                        Text(reminder.title).lineLimit(1)
+                        Text(reminder.audienceDescription)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
+                    Spacer()
+                    Button("Done") { reminder.complete() }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
                 }
+            }
+
+            ForEach(due.prefix(8)) { contact in
+                HStack {
+                    Text(contact.bucket?.emoji ?? "")
+                    Text(contact.displayName).lineLimit(1)
+                    Spacer()
+                    Button("Done") { contact.markReachedOut() }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                }
+            }
+            if due.count > 8 {
+                Text("and \(due.count - 8) more")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Divider()
@@ -79,4 +92,3 @@ struct MenuBarPanel: View {
         NSApp.activate()
     }
 }
-#endif

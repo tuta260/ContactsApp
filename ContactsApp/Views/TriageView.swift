@@ -1,10 +1,13 @@
 import SwiftData
 import SwiftUI
 
-/// Shows one unsorted contact at a time. Pick a bucket with a button, the
-/// number keys, or your voice. S skips, ⌘Z undoes, M toggles the mic.
+/// Shows one unsorted contact at a time. Pick a bucket with a button or the
+/// number keys (1–9, 0); S skips, ⌘Z undoes.
 struct TriageView: View {
     let isSyncing: Bool
+    /// Keyboard shortcuts only work while this tab is showing, so they never
+    /// swallow typing elsewhere in the window.
+    let isActive: Bool
 
     private static var queueDescriptor: FetchDescriptor<TrackedContact> {
         let untriaged: Predicate<TrackedContact> = #Predicate { $0.statusRaw == "untriaged" }
@@ -19,7 +22,6 @@ struct TriageView: View {
 
     /// Most recent decisions, newest last, for undo.
     @State private var history: [TrackedContact] = []
-    @State private var voice = VoiceSorter()
 
     var body: some View {
         VStack(spacing: 20) {
@@ -27,7 +29,6 @@ struct TriageView: View {
 
             if let contact = queue.first {
                 ContactCard(contact: contact)
-                voiceStatus
                 bucketGrid(for: contact)
                 controls(for: contact)
             } else if isSyncing {
@@ -48,19 +49,6 @@ struct TriageView: View {
         .padding()
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
-        .onChange(of: voice.utterance) { _, utterance in
-            if let utterance { handleVoice(utterance.text) }
-        }
-        .onChange(of: queue.first?.persistentModelID) {
-            voice.reset()
-        }
-        .onChange(of: queue.isEmpty) { _, isEmpty in
-            if isEmpty { voice.stop() }
-        }
-        .task(id: buckets.map(\.keywords)) {
-            voice.contextualStrings = buckets.flatMap { [$0.name] + $0.keywords }
-        }
-        .onDisappear { voice.stop() }
     }
 
     // MARK: - Pieces
@@ -80,31 +68,10 @@ struct TriageView: View {
         }
     }
 
-    @ViewBuilder
-    private var voiceStatus: some View {
-        if voice.isListening {
-            HStack(spacing: 8) {
-                Image(systemName: "waveform")
-                    .symbolEffect(.variableColor.iterative, isActive: true)
-                    .foregroundStyle(.tint)
-                Text(voice.transcript.isEmpty
-                    ? "Listening… say a bucket, \"skip\", or \"undo\""
-                    : "“\(voice.transcript)”")
-                    .lineLimit(1)
-                    .foregroundStyle(voice.transcript.isEmpty ? .secondary : .primary)
-            }
-            .font(.callout)
-        } else if let error = voice.errorMessage {
-            Text(error)
-                .font(.callout)
-                .foregroundStyle(.red)
-                .multilineTextAlignment(.center)
-        }
-    }
-
     private func bucketGrid(for contact: TrackedContact) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
             ForEach(Array(buckets.enumerated()), id: \.element.persistentModelID) { index, bucket in
+                let key = Self.numberKey(for: index)
                 Button {
                     record(contact) { $0.assign(to: bucket) }
                 } label: {
@@ -112,7 +79,7 @@ struct TriageView: View {
                         Text(bucket.emoji)
                         Text(bucket.name).lineLimit(1)
                         Spacer(minLength: 4)
-                        if let key = NumberShortcut.key(for: index) {
+                        if let key {
                             Text(String(key))
                                 .font(.caption.monospaced())
                                 .foregroundStyle(.secondary)
@@ -122,7 +89,7 @@ struct TriageView: View {
                     .padding(.vertical, 6)
                 }
                 .buttonStyle(.bordered)
-                .modifier(NumberShortcut(index: index))
+                .keyboardShortcut(shortcut(key))
             }
         }
     }
@@ -132,70 +99,34 @@ struct TriageView: View {
             HStack {
                 undoButton
                 Spacer()
-                Button {
-                    Task { await voice.toggle() }
-                } label: {
-                    Label(voice.isListening ? "Stop listening" : "Sort by voice",
-                          systemImage: voice.isListening ? "mic.fill" : "mic")
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(voice.isListening ? .red : .accentColor)
-                .keyboardShortcut("m", modifiers: [])
-                Spacer()
                 Button("Skip") {
                     record(contact) { $0.skip() }
                 }
-                .keyboardShortcut("s", modifiers: [])
+                .keyboardShortcut(shortcut("s"))
             }
-            Text("\(buckets.count >= 10 ? "1–9, 0" : "1–\(buckets.count)") pick · S skip · ⌘Z undo · M mic")
+            Text("\(buckets.count >= 10 ? "1–9, 0" : "1–\(buckets.count)") pick · S skip · ⌘Z undo")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
 
     private var undoButton: some View {
-        Button("Undo", systemImage: "arrow.uturn.backward", action: undo)
-            .keyboardShortcut("z", modifiers: .command)
-            .disabled(history.isEmpty)
-    }
-
-    // MARK: - Actions
-
-    private func record(_ contact: TrackedContact, _ change: (TrackedContact) -> Void) {
-        change(contact)
-        history.append(contact)
-        if history.count > 50 { history.removeFirst() }
-    }
-
-    private func undo() {
-        history.popLast()?.resetTriage()
-    }
-
-    private func handleVoice(_ text: String) {
-        let vocabulary = VoiceMatcher.vocabulary(
-            names: buckets.map(\.name),
-            keywords: buckets.map(\.keywords)
-        )
-        guard let command = VoiceMatcher.match(text, in: vocabulary) else { return }
-        switch command {
-        case .bucket(let index):
-            guard let contact = queue.first, let bucket = buckets[safe: index] else { return }
-            record(contact) { $0.assign(to: bucket) }
-        case .skip:
-            guard let contact = queue.first else { return }
-            record(contact) { $0.skip() }
-        case .undo:
-            undo()
-            voice.reset()
+        Button("Undo", systemImage: "arrow.uturn.backward") {
+            history.popLast()?.resetTriage()
         }
+        .keyboardShortcut(isActive ? KeyboardShortcut("z", modifiers: .command) : nil)
+        .disabled(history.isEmpty)
     }
-}
 
-/// Binds buckets 1–9 to the number keys 1–9 and the tenth bucket to 0.
-private struct NumberShortcut: ViewModifier {
-    let index: Int
+    // MARK: - Helpers
 
-    static func key(for index: Int) -> Character? {
+    private func shortcut(_ key: Character?) -> KeyboardShortcut? {
+        guard isActive, let key else { return nil }
+        return KeyboardShortcut(KeyEquivalent(key), modifiers: [])
+    }
+
+    /// Buckets 1–9 get keys 1–9; the tenth gets 0.
+    private static func numberKey(for index: Int) -> Character? {
         switch index {
         case 0..<9: Character(String(index + 1))
         case 9: "0"
@@ -203,12 +134,10 @@ private struct NumberShortcut: ViewModifier {
         }
     }
 
-    func body(content: Content) -> some View {
-        if let key = Self.key(for: index) {
-            content.keyboardShortcut(KeyEquivalent(key), modifiers: [])
-        } else {
-            content
-        }
+    private func record(_ contact: TrackedContact, _ change: (TrackedContact) -> Void) {
+        change(contact)
+        history.append(contact)
+        if history.count > 50 { history.removeFirst() }
     }
 }
 

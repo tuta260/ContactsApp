@@ -88,7 +88,7 @@ private struct BucketRow: View {
 private struct BucketEditor: View {
     @Bindable var bucket: Bucket
     @Query(sort: \Bucket.sortOrder) private var allBuckets: [Bucket]
-    @State private var keywordText = ""
+    @State private var newReminderFor: [TrackedContact]?
 
     private var people: [TrackedContact] {
         (bucket.contacts ?? [])
@@ -108,21 +108,6 @@ private struct BucketEditor: View {
                     .disabled(!bucket.sendsReminders)
             }
             Section {
-                TextEditor(text: $bucket.messageTemplate)
-                    .frame(minHeight: 100)
-            } header: {
-                Text("Message template")
-            } footer: {
-                Text("{firstName} is replaced with the person's first name.")
-            }
-            Section {
-                TextField("e.g. stanford, campus", text: $keywordText)
-            } header: {
-                Text("Voice keywords")
-            } footer: {
-                Text("Saying any of these while sorting picks this bucket. Separate with commas.")
-            }
-            Section("People (\(people.count))") {
                 if people.isEmpty {
                     Text("Nobody yet.").foregroundStyle(.secondary)
                 }
@@ -131,8 +116,12 @@ private struct BucketEditor: View {
                         Text(contact.displayName)
                         Spacer()
                         Menu {
+                            Button("Add a reminder…", systemImage: "note.text.badge.plus") {
+                                newReminderFor = [contact]
+                            }
+                            Divider()
                             ForEach(allBuckets.filter { $0 !== bucket }) { other in
-                                Button("Move to \(other.emoji) \(other.name)") { contact.assign(to: other) }
+                                Button("Move to \(other.label)") { contact.assign(to: other) }
                             }
                             Divider()
                             Button("Stop tracking", systemImage: "eye.slash") { contact.skip() }
@@ -144,16 +133,17 @@ private struct BucketEditor: View {
                         .fixedSize()
                     }
                 }
+            } header: {
+                Text("People (\(people.count))")
             }
         }
         .formStyle(.grouped)
         .navigationTitle(bucket.name)
-        .onAppear { keywordText = bucket.keywords.joined(separator: ", ") }
-        .onChange(of: keywordText) { _, text in
-            bucket.keywords = text
-                .split(separator: ",")
-                .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-                .filter { !$0.isEmpty }
+        .sheet(item: Binding(
+            get: { newReminderFor.map(PeopleSelection.init) },
+            set: { newReminderFor = $0?.people }
+        )) { selection in
+            ReminderEditorSheet(initialPeople: selection.people)
         }
         .task(id: editSignature) {
             // Save shortly after typing pauses.
@@ -165,9 +155,15 @@ private struct BucketEditor: View {
     }
 
     private var editSignature: String {
-        [bucket.name, bucket.emoji, String(bucket.cadenceDays), String(bucket.sendsReminders), bucket.messageTemplate, keywordText]
+        [bucket.name, bucket.emoji, String(bucket.cadenceDays), String(bucket.sendsReminders)]
             .joined(separator: "\u{1F}")
     }
+}
+
+/// Wraps a list of people so it can drive `.sheet(item:)`.
+private struct PeopleSelection: Identifiable {
+    let people: [TrackedContact]
+    var id: [PersistentIdentifier] { people.map(\.persistentModelID) }
 }
 
 private struct SkippedView: View {

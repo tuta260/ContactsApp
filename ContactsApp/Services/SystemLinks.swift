@@ -1,55 +1,32 @@
-import Foundation
-#if os(macOS)
 import AppKit
-#else
-import UIKit
-#endif
+import Foundation
 
-/// URLs for Messages, Mail and the system Settings panes.
+/// URLs for Messages, Mail and System Settings panes.
 enum SystemLinks {
-    private static let bodyAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-
-    static func sms(to number: String, body: String) -> URL? {
-        let recipient = number.filter { $0.isNumber || $0 == "+" }
-        guard !recipient.isEmpty else { return nil }
-        let encoded = body.addingPercentEncoding(withAllowedCharacters: bodyAllowed) ?? ""
-        return URL(string: "sms:\(recipient)&body=\(encoded)")
-    }
-
-    static func mail(to address: String, body: String) -> URL? {
-        var components = URLComponents()
-        components.scheme = "mailto"
-        components.path = address
-        components.queryItems = [URLQueryItem(name: "body", value: body)]
-        return components.url
+    /// Opens Messages to this person (first phone number), or Mail if they
+    /// only have an email address.
+    static func openConversation(phones: [String], emails: [String]) {
+        if let phone = phones.first {
+            let recipient = phone.filter { $0.isNumber || $0 == "+" }
+            if let url = URL(string: "sms:\(recipient)") {
+                NSWorkspace.shared.open(url)
+                return
+            }
+        }
+        if let email = emails.first, let url = URL(string: "mailto:\(email)") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     static var contactsSettings: URL? {
-        #if os(macOS)
         URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts")
-        #else
-        URL(string: UIApplication.openSettingsURLString)
-        #endif
     }
 
     static var notificationSettings: URL? {
-        #if os(macOS)
         URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
-        #else
-        URL(string: UIApplication.openNotificationSettingsURLString)
-        #endif
     }
 
     static var fullDiskAccessSettings: URL? {
         URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
-    }
-
-    static func copyToClipboard(_ text: String) {
-        #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #else
-        UIPasteboard.general.string = text
-        #endif
     }
 }

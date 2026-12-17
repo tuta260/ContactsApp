@@ -2,15 +2,18 @@ import SwiftData
 import SwiftUI
 import UserNotifications
 
-/// Who's due for a check-in now, and who's coming up this week.
+/// Your reminders and check-ins that are due now or coming up this week.
 struct TodayView: View {
     @Query(filter: #Predicate<TrackedContact> { $0.statusRaw == "tracked" })
     private var tracked: [TrackedContact]
+    @Query(filter: #Predicate<CustomReminder> { !$0.isDone }, sort: \CustomReminder.dueAt)
+    private var openReminders: [CustomReminder]
 
     @AppStorage("remindersEnabled") private var remindersEnabled = true
     @AppStorage("notificationPermissionAsked") private var permissionAsked = false
     @State private var notificationStatus: UNAuthorizationStatus?
-    @State private var messaging: TrackedContact?
+    @State private var editingReminder: CustomReminder?
+    @State private var newReminderFor: TrackedContact?
 
     private struct DueItem: Identifiable {
         let contact: TrackedContact
@@ -18,64 +21,59 @@ struct TodayView: View {
         var id: PersistentIdentifier { contact.persistentModelID }
     }
 
-    private var items: [DueItem] {
-        tracked
-            .compactMap { c in c.nextDueDate.map { DueItem(contact: c, due: $0) } }
-            .sorted { $0.due < $1.due }
-    }
-
     var body: some View {
         let now = Date.now
         let weekOut = Calendar.current.date(byAdding: .day, value: 7, to: now) ?? now
+        let items = tracked
+            .compactMap { c in c.nextDueDate.map { DueItem(contact: c, due: $0) } }
+            .sorted { $0.due < $1.due }
         let due = items.filter { $0.due <= now }
         let upcoming = items.filter { $0.due > now && $0.due <= weekOut }
+        let reminders = openReminders.filter { $0.dueAt <= weekOut }
+        let isEmpty = due.isEmpty && upcoming.isEmpty && reminders.isEmpty
 
         NavigationStack {
             List {
                 if remindersEnabled, notificationStatus == .notDetermined, !tracked.isEmpty {
-                    Section {
-                        reminderBanner
+                    Section { reminderBanner }
+                }
+                if !reminders.isEmpty {
+                    Section("Your reminders") {
+                        ForEach(reminders) { reminder in
+                            CustomReminderRow(reminder: reminder) { editingReminder = reminder }
+                        }
                     }
                 }
                 if !due.isEmpty {
                     Section("Reach out now") {
                         ForEach(due) { item in
-                            DueRow(contact: item.contact, due: item.due) { messaging = item.contact }
+                            DueRow(contact: item.contact, due: item.due) { newReminderFor = item.contact }
                         }
                     }
                 }
                 if !upcoming.isEmpty {
                     Section("Coming up this week") {
                         ForEach(upcoming) { item in
-                            DueRow(contact: item.contact, due: item.due) { messaging = item.contact }
+                            DueRow(contact: item.contact, due: item.due) { newReminderFor = item.contact }
                         }
                     }
                 }
             }
             .overlay {
-                if due.isEmpty && upcoming.isEmpty {
+                if isEmpty {
                     ContentUnavailableView(
                         "You're all caught up",
                         systemImage: "checkmark.circle",
-                        description: Text(tracked.isEmpty
-                            ? "Sort some contacts into buckets to start getting reminders."
-                            : "Nobody's due this week.")
+                        description: Text("Nobody's due this week.")
                     )
                 }
             }
             .navigationTitle("Today")
         }
-        .sheet(item: $messaging) { contact in
-            MessageSheet(contact: contact)
-        }
+        .sheet(item: $editingReminder) { ReminderEditorSheet(reminder: $0) }
+        .sheet(item: $newReminderFor) { ReminderEditorSheet(initialPeople: [$0]) }
         .task(id: permissionAsked) {
             notificationStatus = await ReminderScheduler.authorizationStatus()
-        }
-        .onChange(of: AppRouter.shared.messageMatchKey, initial: true) { _, key in
-            // A reminder's "Message" button asked to open this person.
-            guard let key, let contact = tracked.first(where: { $0.matchKey == key }) else { return }
-            messaging = contact
-            AppRouter.shared.messageMatchKey = nil
         }
     }
 
@@ -85,11 +83,11 @@ struct TodayView: View {
                 .font(.title2)
                 .foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 6) {
-                Text("Get a daily reminder").font(.headline)
-                Text("One notification a day listing who's due. You can change the time in Settings.")
+                Text("Turn on reminders").font(.headline)
+                Text("Get a notification when someone's due, with options to push it back.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                Button("Turn on reminders") {
+                Button("Allow notifications") {
                     Task {
                         _ = await ReminderScheduler.requestPermission()
                         permissionAsked = true
@@ -106,14 +104,14 @@ struct TodayView: View {
 private struct DueRow: View {
     let contact: TrackedContact
     let due: Date
-    let onMessage: () -> Void
+    let onAddReminder: () -> Void
 
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(contact.displayName).font(.headline)
                 if let bucket = contact.bucket {
-                    Text("\(bucket.emoji) \(bucket.name)")
+                    Text(bucket.label)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -127,31 +125,27 @@ private struct DueRow: View {
                 }
             }
             Spacer()
-            Button("Message", action: onMessage)
+            Button("Message") {
+                SystemLinks.openConversation(phones: contact.phoneNumbers, emails: contact.emails)
+            }
+            .buttonStyle(.bordered)
+            Button("Done") { contact.markReachedOut() }
                 .buttonStyle(.borderedProminent)
             Menu {
-                actions
+                Button("Push back a day", systemImage: "moon.zzz") { contact.snooze(days: 1) }
+                Button("Push back 3 days", systemImage: "moon.zzz") { contact.snooze(days: 3) }
+                Button("Push back a week", systemImage: "moon.zzz") { contact.snooze(days: 7) }
+                Button("Pick a date…", systemImage: "calendar") {
+                    AppRouter.shared.snoozeTarget = .person(contact.matchKey)
+                }
+                Divider()
+                Button("Add a reminder…", systemImage: "note.text.badge.plus", action: onAddReminder)
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
             .menuIndicator(.hidden)
             .fixedSize()
         }
-        .contextMenu { actions }
-        .swipeActions(edge: .trailing) {
-            Button("Done", systemImage: "checkmark") { contact.markReachedOut() }
-                .tint(.green)
-            Button("Snooze", systemImage: "moon.zzz") { contact.snooze(days: 3) }
-                .tint(.indigo)
-        }
-    }
-
-    @ViewBuilder
-    private var actions: some View {
-        Button("Reached out", systemImage: "checkmark.circle") { contact.markReachedOut() }
-        Button("Push back a day", systemImage: "moon.zzz") { contact.snooze(days: 1) }
-        Button("Snooze 3 days", systemImage: "moon.zzz") { contact.snooze(days: 3) }
-        Button("Snooze 1 week", systemImage: "moon.zzz") { contact.snooze(days: 7) }
     }
 
     private var dueText: String {

@@ -46,7 +46,7 @@ struct SettingsView: View {
         } header: {
             Text("Reminders")
         } footer: {
-            Text("When someone is due you get a notification at this time with Message, Push back a day, and Already reached out. Set Check In's notification style to Persistent in System Settings → Notifications so they stay until you act.")
+            Text("Check-ins arrive at this time; your own reminders arrive at the time you set. Each notification's Options menu lets you push it back a day, 3 days, a week, or to a date you pick. Set Check In's notification style to Persistent in System Settings → Notifications so they stay until you act.")
         }
     }
 

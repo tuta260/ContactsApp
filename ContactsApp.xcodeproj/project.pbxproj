@@ -184,8 +184,6 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Check In";
 				INFOPLIST_KEY_NSContactsUsageDescription = "Check In reads your contacts so you can sort people into groups and get reminded to reach out.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Check In listens when you say which group a contact belongs to.";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Check In turns what you say into a group choice while sorting contacts.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphoneos*]" = YES;
@@ -232,8 +230,6 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Check In";
 				INFOPLIST_KEY_NSContactsUsageDescription = "Check In reads your contacts so you can sort people into groups and get reminded to reach out.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Check In listens when you say which group a contact belongs to.";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Check In turns what you say into a group choice while sorting contacts.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphoneos*]" = YES;

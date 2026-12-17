@@ -29,6 +29,8 @@ final class TrackedContact {
     var firstDueAt: Date?
     var snoozedUntil: Date?
     var bucket: Bucket?
+    /// Custom reminders that name this person directly.
+    var customReminders: [CustomReminder]? = []
 
     init(snapshot: ContactSnapshot) {
         update(from: snapshot)
@@ -133,11 +135,25 @@ final class TrackedContact {
         persist()
     }
 
+    /// Pushes the check-in to `days` days from today, at your reminder time.
     func snooze(days: Int) {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: .now)
         snoozedUntil = calendar.date(byAdding: .day, value: days, to: today)
         persist()
+    }
+
+    /// Pushes the check-in to an exact date and time.
+    func snooze(until date: Date) {
+        snoozedUntil = date
+        persist()
+    }
+
+    /// True when the next check-in comes from a snooze to a specific time
+    /// (rather than a whole day), so the reminder fires at that time.
+    var isSnoozedToExactTime: Bool {
+        guard let snoozedUntil, nextDueDate == snoozedUntil else { return false }
+        return snoozedUntil != Calendar.current.startOfDay(for: snoozedUntil)
     }
 
     /// Writes to disk immediately instead of waiting for autosave, so a

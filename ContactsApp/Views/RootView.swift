@@ -2,7 +2,7 @@ import SwiftData
 import SwiftUI
 
 enum AppTab: Hashable {
-    case sort, today, buckets, settings
+    case today, reminders, buckets, sort, settings
 }
 
 struct RootView: View {
@@ -10,10 +10,13 @@ struct RootView: View {
 
     @Query(filter: #Predicate<TrackedContact> { $0.statusRaw == "tracked" })
     private var tracked: [TrackedContact]
+    @Query(filter: #Predicate<CustomReminder> { !$0.isDone })
+    private var openReminders: [CustomReminder]
 
     @State private var access = ContactsService.currentAccess()
-    @State private var tab: AppTab = .sort
+    @State private var tab: AppTab = .today
     @State private var choseStartingTab = false
+    @State private var router = AppRouter.shared
 
     private var engine: CheckInEngine { .shared }
 
@@ -42,11 +45,14 @@ struct RootView: View {
             access = ContactsService.currentAccess()
             Task { await engine.refreshFromForeground() }
         }
-        .onChange(of: AppRouter.shared.requestedTab) { _, requested in
+        .onChange(of: router.requestedTab) { _, requested in
             guard let requested, access == .granted else { return }
             tab = requested
             choseStartingTab = true
-            AppRouter.shared.requestedTab = nil
+            router.requestedTab = nil
+        }
+        .sheet(item: $router.snoozeTarget) { target in
+            SnoozeSheet(target: target)
         }
         .alert("Couldn't read contacts", isPresented: .constant(engine.syncError != nil)) {
             Button("OK") { engine.syncError = nil }
@@ -57,15 +63,18 @@ struct RootView: View {
 
     private var mainTabs: some View {
         TabView(selection: $tab) {
-            Tab("Sort", systemImage: "rectangle.stack.person.crop", value: AppTab.sort) {
-                TriageView(isSyncing: engine.isSyncing)
-            }
             Tab("Today", systemImage: "bell", value: AppTab.today) {
                 TodayView()
             }
-            .badge(tracked.filter(\.isDue).count)
+            .badge(tracked.filter(\.isDue).count + openReminders.filter(\.isOverdue).count)
+            Tab("Reminders", systemImage: "note.text", value: AppTab.reminders) {
+                RemindersView()
+            }
             Tab("Buckets", systemImage: "tray.2", value: AppTab.buckets) {
                 BucketsView()
+            }
+            Tab("Sort", systemImage: "rectangle.stack.person.crop", value: AppTab.sort) {
+                TriageView(isSyncing: engine.isSyncing, isActive: tab == .sort)
             }
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
                 SettingsView()
@@ -78,9 +87,9 @@ struct RootView: View {
     private func chooseStartingTab() {
         guard !choseStartingTab else { return }
         choseStartingTab = true
-        if let requested = AppRouter.shared.requestedTab {
+        if let requested = router.requestedTab {
             tab = requested
-            AppRouter.shared.requestedTab = nil
+            router.requestedTab = nil
             return
         }
         let waiting = FetchDescriptor<TrackedContact>(predicate: #Predicate { $0.statusRaw == "untriaged" })

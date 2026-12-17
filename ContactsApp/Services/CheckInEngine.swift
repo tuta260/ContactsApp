@@ -13,7 +13,7 @@ enum MessagesAccess: Equatable {
 
 /// Runs for as long as the app does (including when only the menu bar icon is
 /// showing): imports contacts, checks Messages for recent texts, and keeps the
-/// per-person reminder notifications up to date.
+/// reminder notifications up to date.
 @Observable
 final class CheckInEngine {
     static let shared = CheckInEngine()
@@ -25,7 +25,7 @@ final class CheckInEngine {
     var syncError: String?
     private(set) var messagesAccess: MessagesAccess = .unknown
     private(set) var lastMessageScan: Date?
-    /// How many people are due right now, for the menu bar icon.
+    /// How many check-ins and custom reminders are due now, for the menu bar.
     private(set) var dueNowCount = 0
 
     @ObservationIgnored private var started = false
@@ -156,71 +156,133 @@ final class CheckInEngine {
         let enabled = defaults.object(forKey: "remindersEnabled") as? Bool ?? true
         let minutes = defaults.object(forKey: "reminderMinutes") as? Int ?? 600
 
-        let tracked = trackedContacts()
-        let items = tracked.compactMap { contact -> ReminderItem? in
-            guard let due = contact.nextDueDate, let bucket = contact.bucket else { return nil }
-            return ReminderItem(
-                matchKey: contact.matchKey,
+        var items: [ReminderItem] = []
+        var dueIDs: Set<String> = []
+
+        for contact in trackedContacts() {
+            guard let due = contact.nextDueDate, let bucket = contact.bucket else { continue }
+            let item = ReminderItem(
+                kind: .person,
+                key: contact.matchKey,
                 name: contact.givenName.isEmpty ? contact.displayName : contact.givenName,
-                bucketLabel: "\(bucket.emoji) \(bucket.name)",
+                detail: bucket.label,
+                lastContactedAt: contact.lastContactedAt,
                 due: due,
-                lastContactedAt: contact.lastContactedAt
+                exactTime: contact.isSnoozedToExactTime
             )
+            items.append(item)
+            if contact.isDue { dueIDs.insert(item.id) }
         }
-        let dueKeys = Set(tracked.filter(\.isDue).map(\.matchKey))
-        if dueNowCount != dueKeys.count { dueNowCount = dueKeys.count }
+
+        for reminder in openCustomReminders() {
+            let item = ReminderItem(
+                kind: .custom,
+                key: reminder.id.uuidString,
+                name: reminder.title,
+                detail: reminder.audienceDescription,
+                lastContactedAt: nil,
+                due: reminder.dueAt,
+                exactTime: true
+            )
+            items.append(item)
+            if reminder.isOverdue { dueIDs.insert(item.id) }
+        }
+
+        if dueNowCount != dueIDs.count { dueNowCount = dueIDs.count }
         let plan = ReminderScheduler.plan(items, minutesAfterMidnight: minutes)
-        await ReminderScheduler.apply(plan, enabled: enabled, stillDue: dueKeys)
+        await ReminderScheduler.apply(plan, enabled: enabled, stillDue: dueIDs)
     }
 
     private func secondsUntilNextCheck() -> Double {
         let minutes = UserDefaults.standard.object(forKey: "reminderMinutes") as? Int ?? 600
         let slot = ReminderScheduler.nextSlot(after: .now, minutesAfterMidnight: minutes)
-        let untilJustBefore = slot.timeIntervalSinceNow - 120
-        return min(3600, max(60, untilJustBefore))
+        var next = slot.timeIntervalSinceNow - 120
+        // Also wake just before the next custom reminder, so a text sent in
+        // the meantime is noticed first.
+        if let soonest = openCustomReminders().map(\.dueAt).filter({ $0 > .now }).min() {
+            next = min(next, soonest.timeIntervalSinceNow - 60)
+        }
+        return min(3600, max(60, next))
     }
 
-    // MARK: - Notification actions
+    // MARK: - Notification buttons
 
-    func handleNotification(action: String, matchKey: String?) {
-        guard let matchKey, let contact = contact(matchKey: matchKey) else { return }
-        switch action {
-        case ReminderScheduler.Action.snooze:
-            contact.snooze(days: 1)
-        case ReminderScheduler.Action.done:
-            contact.markReachedOut()
-        default:
-            // "Message" or a tap on the notification itself.
-            AppRouter.shared.messageMatchKey = matchKey
-            AppRouter.shared.requestedTab = .today
-            AppRouter.shared.showMainWindow()
+    func handleNotification(action: String, kind: ReminderKind?, key: String?) {
+        guard let kind, let key else { return }
+        let router = AppRouter.shared
+
+        switch kind {
+        case .person:
+            guard let contact = contact(matchKey: key) else { return }
+            if let days = ReminderScheduler.Action.snoozeDays(action) {
+                contact.snooze(days: days)
+            } else if action == ReminderScheduler.Action.done {
+                contact.markReachedOut()
+            } else if action == ReminderScheduler.Action.pickDate {
+                router.snoozeTarget = .person(key)
+                router.showMainWindow()
+            } else if action == ReminderScheduler.Action.message {
+                SystemLinks.openConversation(phones: contact.phoneNumbers, emails: contact.emails)
+            } else {
+                router.requestedTab = .today
+                router.showMainWindow()
+            }
+
+        case .custom:
+            guard let reminder = customReminder(id: key) else { return }
+            if let days = ReminderScheduler.Action.snoozeDays(action) {
+                reminder.snooze(days: days)
+            } else if action == ReminderScheduler.Action.done {
+                reminder.complete()
+            } else if action == ReminderScheduler.Action.pickDate {
+                router.snoozeTarget = .custom(key)
+                router.showMainWindow()
+            } else {
+                router.requestedTab = .reminders
+                router.showMainWindow()
+            }
         }
     }
 
-    // MARK: - Helpers
+    // MARK: - Lookups
+
+    func contact(matchKey: String) -> TrackedContact? {
+        var descriptor = FetchDescriptor<TrackedContact>(predicate: #Predicate { $0.matchKey == matchKey })
+        descriptor.fetchLimit = 1
+        return try? context.fetch(descriptor).first
+    }
+
+    func customReminder(id: String) -> CustomReminder? {
+        guard let uuid = UUID(uuidString: id) else { return nil }
+        var descriptor = FetchDescriptor<CustomReminder>(predicate: #Predicate { $0.id == uuid })
+        descriptor.fetchLimit = 1
+        return try? context.fetch(descriptor).first
+    }
 
     private func trackedContacts() -> [TrackedContact] {
         let tracked = FetchDescriptor<TrackedContact>(predicate: #Predicate { $0.statusRaw == "tracked" })
         return (try? context.fetch(tracked)) ?? []
     }
 
-    private func contact(matchKey: String) -> TrackedContact? {
-        var descriptor = FetchDescriptor<TrackedContact>(predicate: #Predicate { $0.matchKey == matchKey })
-        descriptor.fetchLimit = 1
-        return try? context.fetch(descriptor).first
+    private func openCustomReminders() -> [CustomReminder] {
+        let open = FetchDescriptor<CustomReminder>(predicate: #Predicate { !$0.isDone })
+        return (try? context.fetch(open)) ?? []
     }
 
-    private static func makeContainer() -> ModelContainer {
-        let fileManager = FileManager.default
+    // MARK: - Storage
+
+    static let storeURL: URL = {
         let folder = URL.applicationSupportDirectory.appending(path: "CheckIn", directoryHint: .isDirectory)
-        try? fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
-        let storeURL = folder.appending(path: "CheckIn.store")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appending(path: "CheckIn.store")
+    }()
+
+    static let schema = Schema([Bucket.self, TrackedContact.self, CustomReminder.self])
+
+    private static func makeContainer() -> ModelContainer {
         migrateFromSandboxIfNeeded(to: storeURL)
         do {
-            return try ModelContainer(
-                for: Bucket.self, TrackedContact.self,
-                configurations: ModelConfiguration(url: storeURL)
-            )
+            return try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, url: storeURL))
         } catch {
             fatalError("Couldn't open the Check In database: \(error)")
         }

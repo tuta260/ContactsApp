@@ -3,15 +3,28 @@ import Foundation
 import Observation
 import UserNotifications
 
+/// What the "Pick a date…" sheet is pushing back.
+enum SnoozeTarget: Identifiable, Hashable {
+    case person(String)   // contact match key
+    case custom(String)   // custom reminder UUID
+
+    var id: String {
+        switch self {
+        case .person(let key): "person.\(key)"
+        case .custom(let key): "custom.\(key)"
+        }
+    }
+}
+
 /// Lets things outside the main window (notifications, the menu bar) open
-/// the window on a given tab or person.
+/// the window on a given tab or sheet.
 @Observable
 final class AppRouter {
     static let shared = AppRouter()
 
     var requestedTab: AppTab?
-    /// Set to open the message sheet for this person.
-    var messageMatchKey: String?
+    /// Set to show the date picker for pushing something back.
+    var snoozeTarget: SnoozeTarget?
 
     /// Captured from a SwiftUI view that is always alive (the menu bar icon),
     /// so code outside SwiftUI can reopen the main window.
@@ -39,9 +52,11 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse
     ) async {
         let action = response.actionIdentifier
-        let matchKey = response.notification.request.content.userInfo["matchKey"] as? String
+        let info = response.notification.request.content.userInfo
+        let kind = (info["kind"] as? String).flatMap(ReminderKind.init(rawValue:))
+        let key = info["key"] as? String
         await MainActor.run {
-            CheckInEngine.shared.handleNotification(action: action, matchKey: matchKey)
+            CheckInEngine.shared.handleNotification(action: action, kind: kind, key: key)
         }
     }
 }
